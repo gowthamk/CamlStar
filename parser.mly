@@ -167,7 +167,17 @@ let rec desugar_rows (scruts : term list) (rows : mrow list) : term =
         let arity = List.fold_left (fun acc r -> match col r, h with
                       | P_cons (l', qs), `Cons l when lid_eq l l' -> List.length qs
                       | _ -> acc) 0 rows in
-        let fields = List.init arity (fun _ -> fresh_var "m") in
+        (* Each field is bound by the first row's own variable at that position (the
+           source's `a` in `Num a`), so the VC keeps the name and identity the user
+           wrote; another row's variable there is substituted by it through
+           [bind_col]. A field no row names (only wildcards or nested patterns)
+           gets a fresh `m`. *)
+        let fields = List.init arity (fun i ->
+          let named = List.find_map (fun r -> match col r, h with
+              | P_cons (l', qs), `Cons l when lid_eq l l' ->
+                (match List.nth_opt qs i with Some (P_var v) -> Some v | _ -> None)
+              | _ -> None) rows in
+          match named with Some v -> v | None -> fresh_var "m") in
         let sub_scruts = List.map (fun v -> Tm_var v) fields in
         let mk_pat = match h with
           | `Const c -> P_const c

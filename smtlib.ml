@@ -182,14 +182,14 @@ let term_to_sexpr (naming : naming) (t : term) : string = go naming t
 (* ===== the "instantiated terms" ledger ===== *)
 
 (* Every user-function/constructor application appearing in [ts] (inner applications
-   first), deduplicated by printed form. Interpreted operators and connectives are
+   first), deduplicated by [Ast.term_key]. Interpreted operators and connectives are
    not themselves recorded, but their arguments are still traversed (so a guard call
    like [le x h] is captured). *)
 let collect_apps (ts : term list) : term list =
   let seen : (string, unit) Hashtbl.t = Hashtbl.create 64 in
   let acc = ref [] in
   let add tm =
-    let s = Ast.string_of_term tm in
+    let s = Ast.term_key tm in
     if not (Hashtbl.mem seen s) then (Hashtbl.add seen s (); acc := tm :: !acc)
   in
   (* [bound]: the quantifier variables in scope. An application that mentions one is not

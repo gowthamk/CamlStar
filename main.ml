@@ -31,6 +31,8 @@ let vcs_path (src : string) : string =
    `Add e1 e2 / Ok v1 / Ok v2`) and the branch's hypotheses (discriminators +
    recursive/lemma calls + guards) — the latter otherwise only reachable via --print-vcs. *)
 let print_context (ctors : string list) (vc : Vc.t) : unit =
+  (* distinct variables that share a source name print apart, as in the countermodel *)
+  Ast.with_var_display (Vc.display_names vc) @@ fun () ->
   let rec flatten t acc = match t with Ast.Tm_app (f, a) -> flatten f (a :: acc) | _ -> (t, acc) in
   let discriminator h =
     match flatten h [] with
@@ -65,7 +67,9 @@ let print_context (ctors : string list) (vc : Vc.t) : unit =
 
 let print_ledger (vc : Vc.t) : unit =
   Printf.printf "  • Instantiated terms:\n";
-  match Smtlib.ledger_terms vc with
+  let terms = Smtlib.ledger_terms vc in
+  Ast.with_var_display (Vc.display_names vc) @@ fun () ->
+  match terms with
   | [] -> Printf.printf "  (none)\n"
   | ts -> List.iter (fun t -> Printf.printf "    %s\n" (Ast.string_of_term t)) ts
 

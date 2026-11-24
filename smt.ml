@@ -205,7 +205,9 @@ let build_query (m : modul) (ret_sort : string -> base_typ) (vc : Vc.t) : string
   line "; instantiated terms:";
   (match ledger with
    | [] -> line ";   (none)"
-   | ts -> List.iter (fun t -> line (Printf.sprintf ";   %s" (Ast.string_of_term t))) ts);
+   | ts ->
+     Ast.with_var_display (Vc.display_names vc) (fun () ->
+       List.iter (fun t -> line (Printf.sprintf ";   %s" (Ast.string_of_term t))) ts));
   line "(set-logic ALL)";
   line "(declare-sort Unit 0)";
   line "(declare-const unit_val Unit)";
@@ -326,7 +328,9 @@ let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
                   (fun t ->
                     let d = match Cegqi.eval_in_cex cex t with
                       | None -> "undefined in model" | Some _ -> "defined in model" in
-                    Printf.printf "      %s   (%s)\n" (Ast.string_of_term t) d)
+                    Printf.printf "      %s   (%s)\n"
+                      (Ast.with_var_display (Vc.display_names vc)
+                         (fun () -> Ast.string_of_term t)) d)
                   cands;
                 (* a progress trace is only useful if it appears as it happens *)
                 flush stdout

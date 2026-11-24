@@ -176,17 +176,29 @@ let is_true : term -> bool = function
   | Tm_const (C_bool true) -> true
   | _ -> false
 
+(* How the printers below spell a term variable. The default is its source name;
+   [with_var_display] swaps in a per-VC table that tells apart distinct variables
+   sharing a name (see [Vc.display_names]). *)
+let var_display : (var -> string) ref = ref (fun v -> v.vname)
+
+let with_var_display (f : var -> string) (k : unit -> 'a) : 'a =
+  let old = !var_display in
+  var_display := f;
+  Fun.protect ~finally:(fun () -> var_display := old) k
+
+let show_var (v : var) : string = !var_display v
+
 (* Types. *)
 let rec string_of_typ (t : typ) : string =
   match t with
   | T_arrow { abinder; adom; acod } ->
-    Printf.sprintf "%s:%s -> %s" abinder.vname (string_of_typ_atom adom) (string_of_typ acod)
+    Printf.sprintf "%s:%s -> %s" (show_var abinder) (string_of_typ_atom adom) (string_of_typ acod)
   | T_refine { rv; rbase; rphi } ->
     if is_true rphi then string_of_base rbase
     else if rbase = B_unit then
       Printf.sprintf "squash (%s)" (string_of_term rphi)
     else
-      Printf.sprintf "{%s:%s | %s}" rv.vname (string_of_base rbase) (string_of_term rphi)
+      Printf.sprintf "{%s:%s | %s}" (show_var rv) (string_of_base rbase) (string_of_term rphi)
 
 (* A type used as an argument/atom, parenthesized when it is compound. *)
 and string_of_typ_atom (t : typ) : string =
@@ -208,13 +220,13 @@ and string_of_base (b : base_typ) : string =
 (* Terms. *)
 and string_of_term (t : term) : string =
   match t with
-  | Tm_var v   -> v.vname
+  | Tm_var v   -> show_var v
   | Tm_fvar l  -> string_of_lid l
   | Tm_const c -> string_of_const c
   | Tm_abs { xbinder; xtyp; xbody } ->
     let annot = match xtyp with
-      | Some t -> Printf.sprintf "(%s:%s)" xbinder.vname (string_of_typ t)
-      | None   -> xbinder.vname
+      | Some t -> Printf.sprintf "(%s:%s)" (show_var xbinder) (string_of_typ t)
+      | None   -> show_var xbinder
     in
     Printf.sprintf "fun %s -> %s" annot (string_of_term xbody)
   | Tm_app _ ->
@@ -237,8 +249,8 @@ and string_of_term (t : term) : string =
     Printf.sprintf "(%s <: %s)" (string_of_term e) (string_of_typ ty)
   | Tm_quant { qk; qv; qty; qbody } ->
     let binder = match qty with
-      | Some ty -> Printf.sprintf "(%s:%s)" qv.vname (string_of_typ ty)
-      | None    -> qv.vname
+      | Some ty -> Printf.sprintf "(%s:%s)" (show_var qv) (string_of_typ ty)
+      | None    -> show_var qv
     in
     Printf.sprintf "%s %s. %s"
       (string_of_quant qk) binder (string_of_term qbody)
@@ -259,7 +271,7 @@ and string_of_branch (b : branch) : string =
 and string_of_pat (p : pat) : string =
   match p with
   | P_const c -> string_of_const c
-  | P_var v   -> v.vname
+  | P_var v   -> show_var v
   | P_wild _  -> "_"
   | P_cons (l, []) -> string_of_lid l
   | P_cons (l, ps) ->
@@ -290,11 +302,17 @@ and string_of_letbinding (lb : letbinding) : string =
     | None   -> ""
   in
   Printf.sprintf "%s%s%s = %s"
-    lb.lb_name.vname sch meas (string_of_term lb.lb_def)
+    (show_var lb.lb_name) sch meas (string_of_term lb.lb_def)
 
 and string_of_letbindings (lbs : letbindings) : string =
   let kw = if lbs.lb_rec then "let rec " else "let " in
   kw ^ String.concat " and " (List.map string_of_letbinding lbs.lbs)
+
+(* A term's identity as a string, for tables that compare terms: printed with each
+   variable's unique id, so distinct variables that share a name never compare equal
+   (unlike [string_of_term], which shows source names only). *)
+let term_key (t : term) : string =
+  with_var_display (fun v -> v.vname ^ "#" ^ string_of_int v.vid) (fun () -> string_of_term t)
 
 let string_of_qual : qualifier -> string = function
   | Q_assumption  -> "assume"
