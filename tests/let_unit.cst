@@ -1,0 +1,32 @@
+module LetUnit
+
+(* `let () = e in body`, F*'s other way to write a lemma call: sugar for `e; body`
+   (that is, `let _ = e in body`). Each test verifies only if the form parses and the
+   fact of the call reaches the body. Expected: 8 verified, 0 failed. *)
+
+type nat =
+  | Z : nat
+  | S : nat -> nat
+
+assume val p : nat -> bool
+
+val fact : x:nat -> Lemma(ensures p x)
+let fact x = assume (p x); ()
+
+(* one call *)
+val one : x:nat -> Lemma(ensures p x)
+let one x = let () = fact x in ()
+
+(* a chain *)
+val two : x:nat -> y:nat -> Lemma(ensures p x /\ p y)
+let two x y = let () = fact x in let () = fact y in ()
+
+(* in match arms *)
+val in_arms : x:nat -> Lemma(ensures p x)
+let in_arms x = match x with
+  | Z -> let () = fact Z in ()
+  | S z -> let () = fact (S z) in ()
+
+(* next to an ordinary let and `;` *)
+val mixed : x:nat -> Lemma(ensures p x)
+let mixed x = let y = x in let () = fact y in assert (p y); ()
