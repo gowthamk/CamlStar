@@ -9,7 +9,10 @@
    ([Axioms.definitional_equations]) against the applications a VC already has — so there
    is only one notion of "unfold one step" in the system.
 
-   This module is pure: it never calls the solver. [Smt] owns the round loop. *)
+   This module is pure: it never calls the solver. [Smt] owns the round loop. Despite the
+   name, [candidates] does not read the countermodel (it unfolds what the VC already
+   materialises), so [Smt] runs a round after an [unknown] answer as well as after [sat];
+   the model is used only to annotate --cegqi-trace ([eval_in_cex]). *)
 
 (* Constructor shapes the branch's hypotheses pin, as [term -> C(...)]: the discriminators
    [a = S a'], [c = Z] that a match arm contributes, keyed by the variable as a term. The

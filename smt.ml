@@ -271,24 +271,29 @@ let solve_module ?dump_dir ?(solver = Z3) ?(cegqi = true) ?(fuel = 3) ?(trace = 
         let query, naming = build_query m ret_sort vc in
         dump round query;
         incr calls;
-        match run_solver solver ~timeout_ms ~to_cex:(Cex.of_model m vc naming) query with
-        | Answer.Unsat -> (vc, Verified)
-        | Answer.Unknown -> (vc, Unknown)
-        | Answer.Error s -> (vc, Solver_error s)
-        | Answer.Sat cex ->
-          if not cegqi then (vc, Saturated cex)
-          else if round >= fuel then (vc, Fuel_exhausted cex)
+        (* Another round adds the next layer of one-step unfoldings
+           ([Cegqi.candidates], which never looks at the model). It follows a [sat]
+           answer, and an [unknown] one too: a solver that times out on a query still
+           often proves it once the unfoldings are materialised, and the round does not
+           need a model. A VC that ends without any model is [Unknown], never
+           [Saturated] or [Fuel_exhausted], which both carry a countermodel. *)
+        let next_round (cex : Cex.t option) (stop : unit -> Vc.t * verdict) =
+          if not cegqi || round >= fuel then stop ()
           else
             let cands = Cegqi.candidates m vc in
-            if cands = [] then (vc, Saturated cex)
+            if cands = [] then stop ()
             else begin
               if trace then begin
-                Printf.printf "  · cegqi round %d of %s: +%d instantiation(s)\n%!"
-                  (round + 1) vc0.Vc.reason (List.length cands);
+                Printf.printf "  · cegqi round %d of %s: +%d instantiation(s)%s\n%!"
+                  (round + 1) vc0.Vc.reason (List.length cands)
+                  (if cex = None then " (after unknown)" else "");
                 List.iter
                   (fun t ->
-                    let d = match Cegqi.eval_in_cex cex t with
-                      | None -> "undefined in model" | Some _ -> "defined in model" in
+                    let d = match cex with
+                      | None -> "no model"
+                      | Some cex ->
+                        (match Cegqi.eval_in_cex cex t with
+                         | None -> "undefined in model" | Some _ -> "defined in model") in
                     Printf.printf "      %s   (%s)\n%!"
                       (Ast.with_var_display (Vc.display_names vc)
                          (fun () -> Ast.string_of_term t)) d)
@@ -298,6 +303,14 @@ let solve_module ?dump_dir ?(solver = Z3) ?(cegqi = true) ?(fuel = 3) ?(trace = 
               end;
               go (round + 1) { vc with Vc.instantiations = vc.Vc.instantiations @ cands }
             end
+        in
+        match run_solver solver ~timeout_ms ~to_cex:(Cex.of_model m vc naming) query with
+        | Answer.Unsat -> (vc, Verified)
+        | Answer.Error s -> (vc, Solver_error s)
+        | Answer.Unknown -> next_round None (fun () -> (vc, Unknown))
+        | Answer.Sat cex ->
+          next_round (Some cex) (fun () ->
+              if cegqi && round >= fuel then (vc, Fuel_exhausted cex) else (vc, Saturated cex))
       in
       let r = go 0 vc0 in
       (* report each verdict as soon as it is decided: a large file takes minutes *)

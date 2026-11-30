@@ -22,8 +22,10 @@ type solver = Z3 | Cvc5
 val string_of_solver : solver -> string
 val solver_of_string : string -> solver option
 
-(* Solve every VC of [m], running the CEGQI loop (see [Cegqi]): on [sat], materialise the
-   witnesses the stuck applications are missing and solve again.
+(* Solve every VC of [m], running the CEGQI loop (see [Cegqi]): on [sat] or [unknown],
+   materialise the next layer of one-step unfoldings and solve again. The unfoldings are
+   computed from the VC alone, not from the model, so a round also follows a solver that
+   gave up; a VC that never yields a model ends [Unknown].
 
    - [cegqi] (default true): false restores a single solve per VC, so every [sat] is
      reported as [Saturated] and only hand-written [instantiate!] hints apply.
