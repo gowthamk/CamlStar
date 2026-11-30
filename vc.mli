@@ -28,6 +28,14 @@ type t = {
   instantiations : Ast.term list;            (* instantiate! hints: terms to materialise *)
   range  : Ast.range;                        (* source of the obligation, for error reporting *)
   reason : string;                           (* human-readable label *)
+  as_written : (Ast.term * Ast.term) list;   (* (hypothesis as written, its unfolding), for the report *)
+  goal_as_written : Ast.term option;         (* the goal as written, when solving peeled or unfolded it *)
 }
 
+(* Display names for the VC's scope variables: distinct variables that share a source
+   name are told apart by a `#k` suffix (the first keeps the bare name). Variables
+   outside the scope print under their source name. *)
+val display_names : t -> Ast.var -> string
+
+(* the VC, printed with [display_names] (the --print-vcs format) *)
 val string_of_t : t -> string

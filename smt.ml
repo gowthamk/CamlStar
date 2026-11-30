@@ -147,7 +147,24 @@ let run_z3 ?(timeout_ms = 10000) (query : string) : raw =
        empty. *)
     let asts = Z3.SMT.parse_smtlib2_string ctx query [] [] [] [] in
     let exprs = Z3.AST.ASTVector.to_expr_list asts in
-    let solver = Z3.Solver.mk_solver ctx None in
+    (* Race two configurations of the [smt] tactic on two threads with [par-or]; the
+       first to answer wins, and its model is the one returned:
+       - MBQI only (E-matching off): finds countermodels fast. With E-matching on, the
+         search between MBQI rounds churns through matches of the definitional axioms
+         against relation atoms, and a [sat] query that MBQI alone answers in under a
+         second can time out.
+       - Z3's default (E-matching + MBQI): needed for most [unsat] proofs, which rely on
+         E-matching over the functionality/injectivity axioms; MBQI alone times out on
+         them.
+       Measured on the test suite plus a development-state compiler proof: no verdict
+       lost, and countermodels instead of timeouts during development (see
+       caml-star-z3-findings.md). The E-matching switch must be set through the tactic's
+       params: [Solver.set_parameters] on an incremental solver silently ignores it. *)
+    let smt = Z3.Tactic.mk_tactic ctx "smt" in
+    let no_ematching = Z3.Params.mk_params ctx in
+    Z3.Params.add_bool no_ematching (Z3.Symbol.mk_string ctx "ematching") false;
+    let mbqi_only = Z3.Tactic.using_params ctx smt no_ematching in
+    let solver = Z3.Solver.mk_solver_t ctx (Z3.Tactic.par_or ctx [ mbqi_only; smt ]) in
     Z3.Solver.add solver exprs;
     match Z3.Solver.check solver [] with
     | Z3.Solver.UNSATISFIABLE -> R_verified
@@ -188,7 +205,9 @@ let build_query (m : modul) (ret_sort : string -> base_typ) (vc : Vc.t) : string
   line "; instantiated terms:";
   (match ledger with
    | [] -> line ";   (none)"
-   | ts -> List.iter (fun t -> line (Printf.sprintf ";   %s" (Ast.string_of_term t))) ts);
+   | ts ->
+     Ast.with_var_display (Vc.display_names vc) (fun () ->
+       List.iter (fun t -> line (Printf.sprintf ";   %s" (Ast.string_of_term t))) ts));
   line "(set-logic ALL)";
   line "(declare-sort Unit 0)";
   line "(declare-const unit_val Unit)";
@@ -225,16 +244,64 @@ let solver_calls () = !calls
    [fuel] is simultaneously the depth and round bound: it is what stops an unbounded
    S(a), S(S(a)), ... tower from a non-structurally-recursive definition, which cannot be
    detected in general. *)
+(* A quantified definition (Axioms.quantified_defs) has no equation and no declaration:
+   prepare_vc unfolds it in everything the VC states, once, before the first round, so
+   the ledger, Skolemization, CEGQI and the countermodel all see the same formula. Hints
+   are left alone: a quantified name is a predicate, not a witness, and Anf.hoist on an
+   application of it only materialises the application's own abstract arguments.
+
+   After unfolding, the goal may start with what a lemma signature would have declared:
+   peel a leading `P ==> Q` into a hypothesis `P` and goal `Q` (deduction), a leading
+   `forall y. Q` into a scope constant `y` and goal `Q` (∀-introduction), and split a
+   leading `A /\ B` into one VC per conjunct. Each step is an inference rule, so a
+   verdict on the peeled VCs is a verdict on the original. What it buys: the goal's
+   applications become ground, so `ground_lets` materialises their witnesses and
+   `Cegqi.candidates` sees them, which it never does under a quantifier. An `exists`
+   at the top stays: it needs a witness, not a constant. *)
+let rec peel_goal (vc : Vc.t) : Vc.t list =
+  match spine vc.Vc.goal [] with
+  | Tm_fvar l, [ p; q ] when l.bname = "l_imp" ->
+    peel_goal { vc with Vc.hyps = vc.Vc.hyps @ [ p ]; goal = q }
+  | Tm_fvar l, [ a; b ] when l.bname = "l_and" ->
+    peel_goal { vc with Vc.goal = a } @ peel_goal { vc with Vc.goal = b }
+  | Tm_quant { qk = Forall; qv; qty = Some (T_refine { rbase; _ }); qbody }, [] ->
+    peel_goal { vc with Vc.scope = vc.Vc.scope @ [ (qv, rbase) ]; goal = qbody }
+  | _ -> [ vc ]
+
+(* Peel on the written form first, so a hypothesis moved from the goal keeps its written
+   shape; then unfold, recording (written, unfolded) for every hypothesis the unfolding
+   changed; then peel what the unfolding exposed. The report prints the written forms. *)
+let prepare_vc (m : modul) (vc : Vc.t) : Vc.t list =
+  let written_goal = vc.Vc.goal in
+  let e = Inline.expand m in
+  List.concat_map
+    (fun vc ->
+      let pairs = ref [] in
+      let unf t = let t' = e t in if t' <> t then pairs := (t, t') :: !pairs; t' in
+      let hyps = List.map unf vc.Vc.hyps in
+      let goal = unf vc.Vc.goal in
+      let axioms = List.map e vc.Vc.axioms in
+      List.map
+        (fun p ->
+          { p with Vc.goal_as_written =
+                     (if p.Vc.goal = written_goal then None else Some written_goal) })
+        (peel_goal { vc with Vc.hyps; goal; axioms;
+                             as_written = vc.Vc.as_written @ List.rev !pairs }))
+    (peel_goal vc)
+
 let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
-    ?(timeout_ms = 10000) (m : modul) (vcs : Vc.t list) : (Vc.t * verdict) list =
+    ?(timeout_ms = 10000) ?(on_result = fun _ _ -> ()) (m : modul) (vcs : Vc.t list)
+  : (Vc.t * verdict) list =
   let ret_sort = make_ret_sort m in
   calls := 0;
-  List.mapi
-    (fun i vc0 ->
+  let solved = ref 0 in
+  List.concat_map
+    (fun (i, k, nparts, vc0) ->
       let dump round query =
         match dump_dir with
         | Some dir ->
-          let base = Printf.sprintf "%s/%s_%d" dir (sanitize_file vc0.Vc.reason) (i + 1) in
+          let part = if nparts > 1 then Printf.sprintf "_p%d" (k + 1) else "" in
+          let base = Printf.sprintf "%s/%s_%d%s" dir (sanitize_file vc0.Vc.reason) (i + 1) part in
           let fn = if round = 0 then base ^ ".smt2"
                    else Printf.sprintf "%s_r%d.smt2" base round in
           let oc = open_out fn in output_string oc query; close_out oc
@@ -257,19 +324,31 @@ let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
             if cands = [] then (vc, Saturated cex)
             else begin
               if trace then begin
-                Printf.printf "  · cegqi round %d of %s: +%d instantiation(s)\n"
+                Printf.printf "  · cegqi round %d of %s: +%d instantiation(s)\n%!"
                   (round + 1) vc0.Vc.reason (List.length cands);
                 List.iter
                   (fun t ->
                     let d = match Cegqi.eval_in_cex cex t with
                       | None -> "undefined in model" | Some _ -> "defined in model" in
-                    Printf.printf "      %s   (%s)\n" (Ast.string_of_term t) d)
-                  cands;
-                (* a progress trace is only useful if it appears as it happens *)
-                flush stdout
+                    Printf.printf "      %s   (%s)\n%!"
+                      (Ast.with_var_display (Vc.display_names vc)
+                         (fun () -> Ast.string_of_term t)) d)
+                  cands
+                (* each line is flushed (%!): a progress trace is only useful if it
+                   appears as it happens *)
               end;
               go (round + 1) { vc with Vc.instantiations = vc.Vc.instantiations @ cands }
             end
       in
-      go 0 vc0)
-    vcs
+      let r = go 0 vc0 in
+      (* report each verdict as soon as it is decided: a large file takes minutes *)
+      on_result !solved r;
+      incr solved;
+      [ r ])
+    (List.concat
+       (List.mapi
+          (fun i vc ->
+            let parts = prepare_vc m vc in
+            let n = List.length parts in
+            List.mapi (fun k p -> (i, k, n, p)) parts)
+          vcs))

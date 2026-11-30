@@ -139,4 +139,14 @@ val mk_squash : term -> typ            (* squash phi := {_:unit | phi} *)
 (* ===== Debug printing (resugars {v:B|true} -> B, {_:unit|phi} -> squash phi) ===== *)
 val string_of_typ    : typ -> string
 val string_of_term   : term -> string
+
+(* [with_var_display f k] runs [k] with the term printers spelling each variable as
+   [f v] instead of its source name, and restores the default afterwards. Used to
+   print a VC with its [Vc.display_names], so that distinct variables that share a
+   name do not print the same. *)
+val with_var_display : (var -> string) -> (unit -> 'a) -> 'a
+
+(* [string_of_term] with each variable tagged by its unique id: a key for comparing terms
+   (two keys are equal only if the terms are, up to nothing but printing) *)
+val term_key : term -> string
 val string_of_sigelt : sigelt -> string

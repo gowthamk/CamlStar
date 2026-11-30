@@ -29,11 +29,20 @@ val string_of_verdict : verdict -> string
      argument triggers on every term of its sort, so adding instantiations can make one
      query blow up. Such a query reports [Unknown] instead of hanging.
 
+   Each query races two Z3 configurations with the [par-or] tactic — MBQI only (fast
+   countermodels) and Z3's default E-matching + MBQI (most [unsat] proofs) — and takes the
+   first answer.
+
    The returned [Vc.t] is the *final* one, so its [instantiations] include everything CEGQI
    added. With [dump_dir], each round's query is written to <dir>/<reason>_<i>.smt2, with a
-   _r<round> suffix after the first. *)
+   _r<round> suffix after the first.
+
+   [on_result i r] is called with each result as soon as it is decided, in order, [i]
+   counting from 0 — the index of [r] in the returned list — so a caller can report
+   progress on a file whose VCs take minutes in total. *)
 val solve_module :
   ?dump_dir:string -> ?cegqi:bool -> ?fuel:int -> ?trace:bool -> ?timeout_ms:int ->
+  ?on_result:(int -> Vc.t * verdict -> unit) ->
   Ast.modul -> Vc.t list -> (Vc.t * verdict) list
 
 (* queries sent to z3 by the last [solve_module] *)

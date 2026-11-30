@@ -182,30 +182,37 @@ let term_to_sexpr (naming : naming) (t : term) : string = go naming t
 (* ===== the "instantiated terms" ledger ===== *)
 
 (* Every user-function/constructor application appearing in [ts] (inner applications
-   first), deduplicated by printed form. Interpreted operators and connectives are
+   first), deduplicated by [Ast.term_key]. Interpreted operators and connectives are
    not themselves recorded, but their arguments are still traversed (so a guard call
    like [le x h] is captured). *)
 let collect_apps (ts : term list) : term list =
   let seen : (string, unit) Hashtbl.t = Hashtbl.create 64 in
   let acc = ref [] in
   let add tm =
-    let s = Ast.string_of_term tm in
+    let s = Ast.term_key tm in
     if not (Hashtbl.mem seen s) then (Hashtbl.add seen s (); acc := tm :: !acc)
   in
-  let rec go t =
+  (* [bound]: the quantifier variables in scope. An application that mentions one is not
+     a witness the query materialises, and its printed form can coincide with a ground
+     application's (`Leader n` under `forall n` against the lemma's own `n`), which
+     would hide the ground one from the dedup check. Its ground subterms still count. *)
+  let rec go bound t =
     match t with
     | Tm_app _ ->
       let head, args = head_spine t [] in
-      List.iter go args;
-      (match head with
-       | Tm_fvar l when not (is_interpreted l.bname) -> add t
-       | Tm_var _ -> add t                         (* recursive/other function reference *)
-       | _ -> ())
-    | Tm_quant q -> go q.qbody
-    | Tm_ascribed (e, _) -> go e
+      List.iter (go bound) args;
+      let mentions_bound =
+        bound <> [] && List.exists (fun v -> List.mem v.vid bound) (Subst.free_vars_term t) in
+      if not mentions_bound then
+        (match head with
+         | Tm_fvar l when not (is_interpreted l.bname) -> add t
+         | Tm_var _ -> add t                         (* recursive/other function reference *)
+         | _ -> ())
+    | Tm_quant q -> go (q.qv.vid :: bound) q.qbody
+    | Tm_ascribed (e, _) -> go bound e
     | _ -> ()
   in
-  List.iter go ts; List.rev !acc
+  List.iter (go []) ts; List.rev !acc
 
 (* Every applied term the query already materialises as a witness — the goal, the
    hypotheses (incl. constructor discriminators), and the instantiate! hints — as one
