@@ -32,4 +32,10 @@ type t = {
   goal_as_written : Ast.term option;         (* the goal as written, when solving peeled or unfolded it *)
 }
 
+(* Display names for the VC's scope variables: distinct variables that share a source
+   name are told apart by a `#k` suffix (the first keeps the bare name). Variables
+   outside the scope print under their source name. *)
+val display_names : t -> Ast.var -> string
+
+(* the VC, printed with [display_names] (the --print-vcs format) *)
 val string_of_t : t -> string

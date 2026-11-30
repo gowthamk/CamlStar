@@ -124,12 +124,13 @@ let of_model (m : modul) (vc : Vc.t) (naming : Smtlib.naming) (ctx : Z3.context)
        | Some e -> Hashtbl.replace const_val (unquote (Sym.to_string (FD.get_name decl))) e
        | None -> ())
     (M.get_const_decls model);
+  let display = Vc.display_names vc in        (* the names the hypotheses print *)
   let progvars =
     List.filter_map
       (fun (v, b) ->
          if b = B_unit then None
          else match Hashtbl.find_opt const_val (unquote (Smtlib.smt_var naming v)) with
-           | Some e -> Some (v.vname, render e)
+           | Some e -> Some (display v, render e)
            | None -> None)
       vc.Vc.scope
   in

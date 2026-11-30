@@ -7,7 +7,7 @@ let () =
   let fn = Sys.argv.(1) in
   match Parse.parse_file fn with
   | m ->
-    Printf.printf "module %s\n\n"
+    Printf.printf "module %s\n\n%!"
       (String.concat "." (m.Ast.mod_name.ns @ [ m.Ast.mod_name.bname ]));
     List.iter
       (fun se -> print_endline (Ast.string_of_sigelt se); print_newline ())

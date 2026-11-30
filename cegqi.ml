@@ -286,14 +286,14 @@ let candidates (m : modul) (vc : Vc.t) : term list =
   (* grows within the round with derived shapes (below) *)
   let sh = ref (shapes m vc) in
   let frontier = Smtlib.ledger_terms vc in
-  (* What the query already materialises, by printed form — under both the term as written
+  (* What the query already materialises, by printed form (with variable ids) — under both the term as written
      and its shape-expanded form, so an unfolding of a present term is recognised as present:
      [sorted (Cons h2 t2)] is [sorted t] under [t = Cons h2 t2], and the solver already
      relates the two through the hypothesis. The table is consulted as the round's shapes
      grow, so the expanded key follows the derived shapes too. *)
   let present : (string, unit) Hashtbl.t = Hashtbl.create 64 in
   let keys t =
-    let w = Ast.string_of_term t and x = Ast.string_of_term (apply_shapes !sh 8 t) in
+    let w = Ast.term_key t and x = Ast.term_key (apply_shapes !sh 8 t) in
     if w = x then [ w ] else [ w; x ]
   in
   let is_present t = List.exists (Hashtbl.mem present) (keys t) in

@@ -92,7 +92,9 @@ Each failing VC prints as `[VC#i: failed] <reason>` followed by four labelled pa
   - **sort universes** — the finite element set of each datatype: `nat: [nat!6, nat!5, nat!0,
     Z]`;
   - **program-variable assignments** — `a: nat!1`, including the arm's pattern binders
-    (`a': nat!0`);
+    (`a': nat!0`). Distinct variables that share a source name are told apart with a
+    `#k` suffix (`m`, `m#2`), here and in `• Hypotheses:` alike; `m` names a field that
+    a wildcard arm left unnamed;
   - **function maps** — each user function/constructor as a table whose entries use `↦`, with
     a tuple on the left for several arguments:
     `S: { nat!0 ↦ nat!1 }`, `max: { (nat!1, nat!3) ↦ nat!6, … }`.

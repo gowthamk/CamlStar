@@ -147,7 +147,24 @@ let run_z3 ?(timeout_ms = 10000) (query : string) : raw =
        empty. *)
     let asts = Z3.SMT.parse_smtlib2_string ctx query [] [] [] [] in
     let exprs = Z3.AST.ASTVector.to_expr_list asts in
-    let solver = Z3.Solver.mk_solver ctx None in
+    (* Race two configurations of the [smt] tactic on two threads with [par-or]; the
+       first to answer wins, and its model is the one returned:
+       - MBQI only (E-matching off): finds countermodels fast. With E-matching on, the
+         search between MBQI rounds churns through matches of the definitional axioms
+         against relation atoms, and a [sat] query that MBQI alone answers in under a
+         second can time out.
+       - Z3's default (E-matching + MBQI): needed for most [unsat] proofs, which rely on
+         E-matching over the functionality/injectivity axioms; MBQI alone times out on
+         them.
+       Measured on the test suite plus a development-state compiler proof: no verdict
+       lost, and countermodels instead of timeouts during development (see
+       caml-star-z3-findings.md). The E-matching switch must be set through the tactic's
+       params: [Solver.set_parameters] on an incremental solver silently ignores it. *)
+    let smt = Z3.Tactic.mk_tactic ctx "smt" in
+    let no_ematching = Z3.Params.mk_params ctx in
+    Z3.Params.add_bool no_ematching (Z3.Symbol.mk_string ctx "ematching") false;
+    let mbqi_only = Z3.Tactic.using_params ctx smt no_ematching in
+    let solver = Z3.Solver.mk_solver_t ctx (Z3.Tactic.par_or ctx [ mbqi_only; smt ]) in
     Z3.Solver.add solver exprs;
     match Z3.Solver.check solver [] with
     | Z3.Solver.UNSATISFIABLE -> R_verified
@@ -188,7 +205,9 @@ let build_query (m : modul) (ret_sort : string -> base_typ) (vc : Vc.t) : string
   line "; instantiated terms:";
   (match ledger with
    | [] -> line ";   (none)"
-   | ts -> List.iter (fun t -> line (Printf.sprintf ";   %s" (Ast.string_of_term t))) ts);
+   | ts ->
+     Ast.with_var_display (Vc.display_names vc) (fun () ->
+       List.iter (fun t -> line (Printf.sprintf ";   %s" (Ast.string_of_term t))) ts));
   line "(set-logic ALL)";
   line "(declare-sort Unit 0)";
   line "(declare-const unit_val Unit)";
@@ -271,9 +290,11 @@ let prepare_vc (m : modul) (vc : Vc.t) : Vc.t list =
     (peel_goal vc)
 
 let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
-    ?(timeout_ms = 10000) (m : modul) (vcs : Vc.t list) : (Vc.t * verdict) list =
+    ?(timeout_ms = 10000) ?(on_result = fun _ _ -> ()) (m : modul) (vcs : Vc.t list)
+  : (Vc.t * verdict) list =
   let ret_sort = make_ret_sort m in
   calls := 0;
+  let solved = ref 0 in
   List.concat_map
     (fun (i, k, nparts, vc0) ->
       let dump round query =
@@ -303,21 +324,27 @@ let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
             if cands = [] then (vc, Saturated cex)
             else begin
               if trace then begin
-                Printf.printf "  · cegqi round %d of %s: +%d instantiation(s)\n"
+                Printf.printf "  · cegqi round %d of %s: +%d instantiation(s)\n%!"
                   (round + 1) vc0.Vc.reason (List.length cands);
                 List.iter
                   (fun t ->
                     let d = match Cegqi.eval_in_cex cex t with
                       | None -> "undefined in model" | Some _ -> "defined in model" in
-                    Printf.printf "      %s   (%s)\n" (Ast.string_of_term t) d)
-                  cands;
-                (* a progress trace is only useful if it appears as it happens *)
-                flush stdout
+                    Printf.printf "      %s   (%s)\n%!"
+                      (Ast.with_var_display (Vc.display_names vc)
+                         (fun () -> Ast.string_of_term t)) d)
+                  cands
+                (* each line is flushed (%!): a progress trace is only useful if it
+                   appears as it happens *)
               end;
               go (round + 1) { vc with Vc.instantiations = vc.Vc.instantiations @ cands }
             end
       in
-      [ go 0 vc0 ])
+      let r = go 0 vc0 in
+      (* report each verdict as soon as it is decided: a large file takes minutes *)
+      on_result !solved r;
+      incr solved;
+      [ r ])
     (List.concat
        (List.mapi
           (fun i vc ->

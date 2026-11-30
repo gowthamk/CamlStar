@@ -45,7 +45,7 @@ val smt_var : naming -> Ast.var -> string
 val term_to_sexpr : naming -> Ast.term -> string
 
 (* Every user-function/constructor application occurring in the given terms, inner
-   applications first, deduplicated by printed form. Interpreted operators and connectives
+   applications first, deduplicated by [Ast.term_key]. Interpreted operators and connectives
    are not themselves recorded, but their arguments are traversed. This is the notion of
    "applied subterm" that materialisation works on, so [Cegqi] uses it to tell whether a
    candidate would actually add anything. *)
