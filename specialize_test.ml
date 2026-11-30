@@ -9,10 +9,10 @@ let failures = ref 0
 
 (* [got] must be alpha-equal to [want]: β-reduction renames bound variables. *)
 let check (name : string) (got : term) (want : term) =
-  if Subst.alpha_equal_term got want then Printf.printf "  PASS  %s\n" name
+  if Subst.alpha_equal_term got want then Printf.printf "  PASS  %s\n%!" name
   else begin
     incr failures;
-    Printf.printf "  FAIL  %s\n        got:  %s\n        want: %s\n"
+    Printf.printf "  FAIL  %s\n        got:  %s\n        want: %s\n%!"
       name (string_of_term got) (string_of_term want)
   end
 
@@ -88,8 +88,8 @@ let () =
 (* ===== H3b: inline_local_lambdas ===== *)
 
 let check_bool (name : string) (ok : bool) (detail : string) =
-  if ok then Printf.printf "  PASS  %s\n" name
-  else begin incr failures; Printf.printf "  FAIL  %s\n        %s\n" name detail end
+  if ok then Printf.printf "  PASS  %s\n%!" name
+  else begin incr failures; Printf.printf "  FAIL  %s\n        %s\n%!" name detail end
 
 let let1 ?(rec_ = false) h def body =
   Tm_let ({ lb_rec = rec_;
@@ -576,6 +576,6 @@ let compose (f:nat -> nat) (g:nat -> nat) (x:nat) = f (g x)
 
 let () =
   if !failures > 0 then begin
-    Printf.printf "%d failure(s)\n" !failures;
+    Printf.printf "%d failure(s)\n%!" !failures;
     exit 1
   end else print_endline "all passed"

@@ -8,10 +8,10 @@
 let failures = ref 0
 
 let check (name : string) (ok : bool) (detail : string) =
-  if ok then Printf.printf "  PASS  %s\n" name
+  if ok then Printf.printf "  PASS  %s\n%!" name
   else begin
     incr failures;
-    Printf.printf "  FAIL  %s\n        %s\n" name detail
+    Printf.printf "  FAIL  %s\n        %s\n%!" name detail
   end
 
 let vcs_of (src : string) : Ast.modul * Vc.t list =
@@ -270,4 +270,4 @@ let () =
     "expected Z";
 
   if !failures = 0 then print_endline "all cegqi tests passed"
-  else (Printf.printf "%d failure(s)\n" !failures; exit 1)
+  else (Printf.printf "%d failure(s)\n%!" !failures; exit 1)

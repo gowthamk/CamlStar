@@ -19,7 +19,7 @@ let () =
         (Unify.string_of_ityp a) (Unify.string_of_ityp b);
       exit 1
     | m' ->
-      Printf.printf "module %s\n\n"
+      Printf.printf "module %s\n\n%!"
         (String.concat "." (m'.Ast.mod_name.ns @ [ m'.Ast.mod_name.bname ]));
       List.iter
         (fun se -> print_endline (Ast.string_of_sigelt se); print_newline ())

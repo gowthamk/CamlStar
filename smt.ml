@@ -290,9 +290,11 @@ let prepare_vc (m : modul) (vc : Vc.t) : Vc.t list =
     (peel_goal vc)
 
 let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
-    ?(timeout_ms = 10000) (m : modul) (vcs : Vc.t list) : (Vc.t * verdict) list =
+    ?(timeout_ms = 10000) ?(on_result = fun _ _ -> ()) (m : modul) (vcs : Vc.t list)
+  : (Vc.t * verdict) list =
   let ret_sort = make_ret_sort m in
   calls := 0;
+  let solved = ref 0 in
   List.concat_map
     (fun (i, k, nparts, vc0) ->
       let dump round query =
@@ -322,23 +324,27 @@ let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
             if cands = [] then (vc, Saturated cex)
             else begin
               if trace then begin
-                Printf.printf "  · cegqi round %d of %s: +%d instantiation(s)\n"
+                Printf.printf "  · cegqi round %d of %s: +%d instantiation(s)\n%!"
                   (round + 1) vc0.Vc.reason (List.length cands);
                 List.iter
                   (fun t ->
                     let d = match Cegqi.eval_in_cex cex t with
                       | None -> "undefined in model" | Some _ -> "defined in model" in
-                    Printf.printf "      %s   (%s)\n"
+                    Printf.printf "      %s   (%s)\n%!"
                       (Ast.with_var_display (Vc.display_names vc)
                          (fun () -> Ast.string_of_term t)) d)
-                  cands;
-                (* a progress trace is only useful if it appears as it happens *)
-                flush stdout
+                  cands
+                (* each line is flushed (%!): a progress trace is only useful if it
+                   appears as it happens *)
               end;
               go (round + 1) { vc with Vc.instantiations = vc.Vc.instantiations @ cands }
             end
       in
-      [ go 0 vc0 ])
+      let r = go 0 vc0 in
+      (* report each verdict as soon as it is decided: a large file takes minutes *)
+      on_result !solved r;
+      incr solved;
+      [ r ])
     (List.concat
        (List.mapi
           (fun i vc ->

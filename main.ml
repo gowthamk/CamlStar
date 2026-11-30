@@ -42,36 +42,36 @@ let print_context (ctors : string list) (vc : Vc.t) : unit =
        | _ -> None)
     | _ -> None
   in
-  Printf.printf "  • Location: %s\n" (Ast.string_of_range vc.Vc.range);
+  Printf.printf "  • Location: %s\n%!" (Ast.string_of_range vc.Vc.range);
   (match List.filter_map discriminator vc.Vc.hyps with
    | [] -> ()
-   | ds -> Printf.printf "  • Branch: %s\n" (String.concat " / " ds));
-  Printf.printf "  • Hypotheses:\n";
+   | ds -> Printf.printf "  • Branch: %s\n%!" (String.concat " / " ds));
+  Printf.printf "  • Hypotheses:\n%!";
   (match vc.Vc.hyps with
-   | [] -> Printf.printf "    (none)\n"
+   | [] -> Printf.printf "    (none)\n%!"
    | hs ->
      List.iter
        (fun h ->
          (* a hypothesis that solving unfolded: its written form, then the unfolding *)
          match List.find_opt (fun (_, u) -> u = h) vc.Vc.as_written with
          | Some (w, _) ->
-           Printf.printf "    %s\n      ≡ %s\n" (Ast.string_of_term w) (Ast.string_of_term h)
-         | None -> Printf.printf "    %s\n" (Ast.string_of_term h))
+           Printf.printf "    %s\n      ≡ %s\n%!" (Ast.string_of_term w) (Ast.string_of_term h)
+         | None -> Printf.printf "    %s\n%!" (Ast.string_of_term h))
        hs);
   (* the goal, when solving peeled or unfolded it into something other than the ensures *)
   match vc.Vc.goal_as_written with
   | Some w ->
-    Printf.printf "  • Goal: %s\n      (from %s)\n" (Ast.string_of_term vc.Vc.goal)
+    Printf.printf "  • Goal: %s\n      (from %s)\n%!" (Ast.string_of_term vc.Vc.goal)
       (Ast.string_of_term w)
   | None -> ()
 
 let print_ledger (vc : Vc.t) : unit =
-  Printf.printf "  • Instantiated terms:\n";
+  Printf.printf "  • Instantiated terms:\n%!";
   let terms = Smtlib.ledger_terms vc in
   Ast.with_var_display (Vc.display_names vc) @@ fun () ->
   match terms with
-  | [] -> Printf.printf "  (none)\n"
-  | ts -> List.iter (fun t -> Printf.printf "    %s\n" (Ast.string_of_term t)) ts
+  | [] -> Printf.printf "  (none)\n%!"
+  | ts -> List.iter (fun t -> Printf.printf "    %s\n%!" (Ast.string_of_term t)) ts
 
 let () =
   let print_vcs = ref false in
@@ -121,13 +121,9 @@ let () =
          Printf.fprintf oc "(* %d verification conditions for %s *)\n\n" (List.length vcs) fn;
          List.iter (fun vc -> output_string oc (Vc.string_of_t vc); output_char oc '\n') vcs;
          close_out oc;
-         Printf.printf "wrote %d VCs to %s\n" (List.length vcs) out
+         Printf.printf "wrote %d VCs to %s\n%!" (List.length vcs) out
        end;
        if !solve || !dump_smt <> None then begin
-         let results =
-           Smt.solve_module ?dump_dir:!dump_smt ~cegqi:!cegqi ~fuel:!fuel ~trace:!trace
-             ~timeout_ms:!timeout m vcs
-         in
          (* --no-cex: what a verifier without countermodels prints for a failed query —
             that it failed, and where. Saturated, fuel-exhausted and timed-out VCs are
             all `failed`; the engine runs exactly as without the flag. *)
@@ -145,8 +141,9 @@ let () =
                 | _ -> [])
              m.Ast.mod_decls
          in
-         List.iteri
-           (fun i (vc, v) ->
+         (* printed as each VC is decided, not after the whole file: a large file takes
+            minutes, and its first results are useful long before the last *)
+         let report i (vc, v) =
              (match v with
               | Smt.Verified -> incr verified
               | Smt.Saturated _ -> incr failed
@@ -155,20 +152,24 @@ let () =
               | Smt.Solver_error _ -> incr errored);
              (* --hide-passed: a large file's verified VCs bury the few that need reading *)
              if !solve && not (!hide_passed && v = Smt.Verified) then begin
-               Printf.printf "  [VC#%s: %s] %s\n" (string_of_int @@ i+1)
+               Printf.printf "  [VC#%s: %s] %s\n%!" (string_of_int @@ i+1)
                                   (label v) vc.Vc.reason;
                match v with
                | (Smt.Saturated _ | Smt.Fuel_exhausted _ | Smt.Unknown) when !no_cex ->
-                 Printf.printf "  • Location: %s\n" (Ast.string_of_range vc.Vc.range)
+                 Printf.printf "  • Location: %s\n%!" (Ast.string_of_range vc.Vc.range)
                | Smt.Saturated cex | Smt.Fuel_exhausted cex ->
                  print_context ctors vc;
-                 Printf.printf "  • Counterexample:\n%s\n" (Cex.to_json cex);
+                 Printf.printf "  • Counterexample:\n%s\n%!" (Cex.to_json cex);
                  if not !hide_insts then print_ledger vc
                | Smt.Unknown -> print_context ctors vc
                | _ -> ()
-             end)
-           results;
-         Printf.printf "%d verified, %d failed, %d unknown, %d errors (of %d VCs); %d solver call(s)\n"
+             end
+         in
+         let results =
+           Smt.solve_module ?dump_dir:!dump_smt ~cegqi:!cegqi ~fuel:!fuel ~trace:!trace
+             ~timeout_ms:!timeout ~on_result:report m vcs
+         in
+         Printf.printf "%d verified, %d failed, %d unknown, %d errors (of %d VCs); %d solver call(s)\n%!"
            !verified !failed !unknown !errored (List.length results) (Smt.solver_calls ());
          (*if !failed > 0 || !unknown > 0 then
            (if not !no_cex then print_endline
@@ -177,7 +178,7 @@ let () =
          if !failed > 0 || !unknown > 0 || !errored > 0 then exit 1
        end
        else
-         Printf.printf "%d VCs generated, 0 type errors\n" (List.length vcs)
+         Printf.printf "%d VCs generated, 0 type errors\n%!" (List.length vcs)
      with
      | Parse.Parse_error (msg, r) ->
        Printf.eprintf "%s:%d:%d: parse error: %s\n"
