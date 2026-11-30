@@ -13,6 +13,7 @@
      --dump-smt D  write each VC's SMT-LIB2 query to D/<reason>_<i>.smt2
      --no-cex      with --solve: report an unverified VC as `failed` with its location
                    only (no branch, hypotheses, countermodel or instantiated terms)
+     --solver S    the SMT solver: z3 (default) or cvc5
    Exits nonzero on a parse/type/check error, or (with --solve) if any VC is not
    verified. *)
 
@@ -84,6 +85,7 @@ let () =
   let trace = ref false in
   let timeout = ref 10000 in
   let no_cex = ref false in
+  let solver = ref Smt.Z3 in
   let file = ref None in
   let args = Sys.argv in
   let i = ref 1 in
@@ -99,6 +101,13 @@ let () =
      | "--fuel" -> incr i; if !i < Array.length args then fuel := int_of_string args.(!i)
      | "--timeout" -> incr i; if !i < Array.length args then timeout := int_of_string args.(!i)
      | "--no-cex" -> no_cex := true
+     | "--solver" ->
+       incr i;
+       (match if !i < Array.length args then Smt.solver_of_string args.(!i) else None with
+        | Some s -> solver := s
+        | None ->
+          prerr_endline "camlstar: --solver expects z3 or cvc5";
+          exit 2)
      | arg -> file := Some arg);
     incr i
   done;
@@ -107,7 +116,7 @@ let () =
     prerr_endline
       "usage: camlstar [--print-vcs] [--solve] [--dump-smt DIR] \
         [--no-cegqi] [--fuel N] [--cegqi-trace] [--timeout MS] [--no-cex] [--hide-passed] \
-        [--hide-instantiations] <file.cst>";
+        [--hide-instantiations] [--solver z3|cvc5] <file.cst>";
     exit 2
   | Some fn ->
     (try
@@ -166,7 +175,7 @@ let () =
              end
          in
          let results =
-           Smt.solve_module ?dump_dir:!dump_smt ~cegqi:!cegqi ~fuel:!fuel ~trace:!trace
+           Smt.solve_module ?dump_dir:!dump_smt ~solver:!solver ~cegqi:!cegqi ~fuel:!fuel ~trace:!trace
              ~timeout_ms:!timeout ~on_result:report m vcs
          in
          Printf.printf "%d verified, %d failed, %d unknown, %d errors (of %d VCs); %d solver call(s)\n%!"

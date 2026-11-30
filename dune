@@ -1,8 +1,8 @@
 (library
  (name camlstar)
  (wrapped false)
- (libraries z3)
- (modules ast lexer parser parse unify subst exhaust shape infer specialize vc check smtlib axioms inline anf nnf relabs skolem cex cegqi smt))
+ (libraries z3 cvc5 unix)
+ (modules ast lexer parser parse unify subst exhaust shape infer specialize vc check smtlib axioms inline anf nnf relabs skolem smodel cex answer z3_backend cvc5_backend cegqi smt))
 
 (ocamllex lexer)
 

@@ -32,7 +32,7 @@ flowchart LR
   I -->|Ast.modul, holes filled| C[check]
   C -->|Vc.t list| B[SMT backend]
   B -->|per VC| Q[".smt2 query"]
-  Q --> Z(("z3"))
+  Q --> Z(("z3 / cvc5"))
   Z --> V["verified / counterexample / unknown"]
 ```
 
@@ -41,7 +41,7 @@ flowchart LR
 | **parse** | `Parse.parse_file` | text → `Ast.modul` (name-resolved, desugared, type holes = `None`) |
 | **infer** | `Infer.infer_module` | fills every binder/scheme hole with an *erased shape* (HM) |
 | **check** | `Check.check_module` | bidirectional refinement checking → `Vc.t list` (subtyping obligations) |
-| **backend** | `Smt.solve_module` | each `Vc.t` → self-contained SMT-LIB2, solved with z3 |
+| **backend** | `Smt.solve_module` | each `Vc.t` → self-contained SMT-LIB2, solved with z3 (default) or cvc5 (`--solver cvc5`) |
 
 The driver `camlstar` (`main.ml`) chains these and reports results.
 
@@ -83,8 +83,12 @@ The driver `camlstar` (`main.ml`) chains these and reports results.
 | `anf.ml[i]` | **A-Normal Form**: hoists every *abstract* call (user function / constructor — not an interpreted op, not an `_rel`) into `let x = f(atoms) in …`. |
 | `nnf.ml[i]` | **Negation Normal Form**: eliminates `==>`/`<==>`, pushes `~` to atoms (De Morgan + quantifier flipping), threads through lets. |
 | `relabs.ml[i]` | **Relational Abstraction** (port of `raven/backend/src/relabs.rs`): `let x = f(a) in body` becomes `∀x. f_rel(a,x) ⇒ body` (positive) / `∃x. f_rel(a,x) ∧ body` (negative). `transform_neg` is used for auto-instantiation. |
-| `smt.ml[i]` | The **driver**. Assembles a self-contained query per VC: sort/relation declarations, the already-relational axioms verbatim, the definitional equations through ANF→NNF→relabs, the **auto-instantiation** (materialisation of ground applied subterms — the analogue of `raven/frontend/src/auto_inst.rs`), and the transformed negated sequent; then invokes z3 and parses `unsat`/`sat`/`unknown`. |
-| `main.ml` | The `camlstar` CLI: `--print-vcs`, `--solve`, `--dump-smt DIR`. |
+| `smt.ml[i]` | The **driver**. Assembles a self-contained query per VC: sort/relation declarations, the already-relational axioms verbatim, the definitional equations through ANF→NNF→relabs, the **auto-instantiation** (materialisation of ground applied subterms — the analogue of `raven/frontend/src/auto_inst.rs`), and the transformed negated sequent; then hands the query text to the chosen backend and runs the CEGQI loop on its answers. |
+| `z3_backend.ml[i]` | Solves a query with **Z3** in-process (`parse_smtlib2_string`); races an MBQI-only configuration against Z3's default with `par-or`. |
+| `cvc5_backend.ml[i]` | Solves a query with **cvc5** through its OCaml bindings: reads the SMT-LIB2 text into API terms (the bindings have no parser), and races `--mbqi` against `--finite-model-find` in two child processes. |
+| `smodel.ml[i]` | A **solver-independent model** (sort universes, constant values, function evaluation), which each backend fills in from its own model. |
+| `cex.ml[i]` | Reconstructs the source-level **counterexample** from an `Smodel.t`; CEGQI and the report only ever see this. |
+| `main.ml` | The `camlstar` CLI: `--print-vcs`, `--solve`, `--dump-smt DIR`, `--solver z3\|cvc5`, … |
 
 The **interpreted / abstract split** is the one Caml\*-specific twist relative to Raven
 (which has no integers): interpreted arithmetic/logic (`+ < = /\ …`) stays **native** to
@@ -329,11 +333,19 @@ dune exec ./main.exe -- --print-vcs tests/prop8.cst
 # solve with z3 and report per-VC verdicts
 dune exec ./main.exe -- --solve tests/prop8.cst
 
+# the same with cvc5
+dune exec ./main.exe -- --solve --solver cvc5 tests/prop8.cst
+
 # also dump each self-contained SMT2 query
 dune exec ./main.exe -- --solve --dump-smt /tmp/smt tests/prop8.cst
 ```
 
-The z3 binary is `$CAMLSTAR_Z3` (default `z3`). Expected output for `prop8.cst`:
+Both solvers run in-process through their opam bindings: `z3` (must be 4.13.3) and `cvc5`.
+Building the `cvc5` bindings (`opam install cvc5`, which compiles cvc5 from source) needs
+`cmake`, Python 3 with `pyparsing` and `tomli`, and GMP. On macOS with a recent clang it also
+needs CMake 3.x (cvc5 1.3.0's configuration fails under CMake 4) and
+`CXXFLAGS=-Wno-error=deprecated-literal-operator` (its bundled libpoly builds with `-Werror`).
+Expected output for `prop8.cst`:
 
 ```
   [verified] definition of tip_eight        (VC1, base case)

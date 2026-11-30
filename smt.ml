@@ -115,65 +115,25 @@ let scope_decls (naming : Smtlib.naming) (scope : (var * base_typ) list) : strin
   in
   (List.rev !sort_lines, const_lines)
 
-(* ===== z3 invocation (in-process, via the OCaml API) =====
-   We keep emitting the query as SMT-LIB2 text (so [--dump-smt] and the whole
-   ANF/NNF/relabs pipeline are unchanged) and simply hand that text to Z3 in-process
-   with [parse_smtlib2_string], rather than shelling out to the [z3] binary. The
-   payoff is that on [sat] we get a [Z3.Model.model] back — the structured
-   counterexample — instead of scraping text. Z3 must be 4.13.3, matching the
-   [z3.4.13.3] opam bindings and the solver F* itself uses. *)
+(* ===== solver invocation =====
+   We emit each query as SMT-LIB2 text (so [--dump-smt] and the whole ANF/NNF/relabs
+   pipeline are solver-independent) and hand that text to the chosen backend, which
+   solves it in-process through its OCaml API. On [sat] the backend's model comes back
+   already reconstructed into a [Cex.t] (through [to_cex]), so CEGQI and the report
+   never see a solver-specific model. *)
 
-(* internal: the solver's raw answer, carrying the model on sat (reconstruction into
-   the public [verdict] happens in [solve_module], where the module/vc/naming are in
-   scope) *)
-type raw = R_verified | R_sat of Z3.context * Z3.Model.model | R_unknown | R_error of string
+type solver = Z3 | Cvc5
 
-let run_z3 ?(timeout_ms = 10000) (query : string) : raw =
-  (* A fresh context per VC: each query redeclares its own sorts/relations/consts, so
-     an isolated context avoids cross-VC symbol clashes. The returned [model] keeps
-     its context alive (the OCaml bindings hold the reference), so it is safe to use
-     it after this returns.
+let string_of_solver = function Z3 -> "z3" | Cvc5 -> "cvc5"
 
-     [timeout] matters because the EPR argument only bounds queries whose sorts are
-     uninterpreted: a definitional axiom with no constructor pattern on its argument
-     triggers on every term of its sort, so instantiating more terms can make a single
-     query blow up in E-matching. Without a timeout the tool would simply hang; with one,
-     such a query reports [unknown] and we move on. *)
-  let ctx = Z3.mk_context [ ("model", "true"); ("timeout", string_of_int timeout_ms) ] in
-  try
-    (* [parse_smtlib2_string] processes the declarations and returns the assertions
-       as an AST vector; it does not execute [(check-sat)] — we drive that ourselves.
-       All symbols are declared inline in [query], so the four decl/sort arrays are
-       empty. *)
-    let asts = Z3.SMT.parse_smtlib2_string ctx query [] [] [] [] in
-    let exprs = Z3.AST.ASTVector.to_expr_list asts in
-    (* Race two configurations of the [smt] tactic on two threads with [par-or]; the
-       first to answer wins, and its model is the one returned:
-       - MBQI only (E-matching off): finds countermodels fast. With E-matching on, the
-         search between MBQI rounds churns through matches of the definitional axioms
-         against relation atoms, and a [sat] query that MBQI alone answers in under a
-         second can time out.
-       - Z3's default (E-matching + MBQI): needed for most [unsat] proofs, which rely on
-         E-matching over the functionality/injectivity axioms; MBQI alone times out on
-         them.
-       Measured on the test suite plus a development-state compiler proof: no verdict
-       lost, and countermodels instead of timeouts during development (see
-       caml-star-z3-findings.md). The E-matching switch must be set through the tactic's
-       params: [Solver.set_parameters] on an incremental solver silently ignores it. *)
-    let smt = Z3.Tactic.mk_tactic ctx "smt" in
-    let no_ematching = Z3.Params.mk_params ctx in
-    Z3.Params.add_bool no_ematching (Z3.Symbol.mk_string ctx "ematching") false;
-    let mbqi_only = Z3.Tactic.using_params ctx smt no_ematching in
-    let solver = Z3.Solver.mk_solver_t ctx (Z3.Tactic.par_or ctx [ mbqi_only; smt ]) in
-    Z3.Solver.add solver exprs;
-    match Z3.Solver.check solver [] with
-    | Z3.Solver.UNSATISFIABLE -> R_verified
-    | Z3.Solver.SATISFIABLE ->
-      (match Z3.Solver.get_model solver with
-       | Some m -> R_sat (ctx, m)
-       | None -> R_error "solver returned sat but produced no model")
-    | Z3.Solver.UNKNOWN -> R_unknown
-  with Z3.Error msg -> R_error msg
+let solver_of_string = function
+  | "z3" -> Some Z3 | "cvc5" -> Some Cvc5 | _ -> None
+
+let run_solver (solver : solver) ~(timeout_ms : int) ~(to_cex : Smodel.t -> Cex.t)
+    (query : string) : Answer.t =
+  match solver with
+  | Z3 -> Z3_backend.run ~timeout_ms ~to_cex query
+  | Cvc5 -> Cvc5_backend.run ~timeout_ms ~to_cex query
 
 (* ===== query assembly ===== *)
 
@@ -289,7 +249,7 @@ let prepare_vc (m : modul) (vc : Vc.t) : Vc.t list =
                              as_written = vc.Vc.as_written @ List.rev !pairs }))
     (peel_goal vc)
 
-let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
+let solve_module ?dump_dir ?(solver = Z3) ?(cegqi = true) ?(fuel = 3) ?(trace = false)
     ?(timeout_ms = 10000) ?(on_result = fun _ _ -> ()) (m : modul) (vcs : Vc.t list)
   : (Vc.t * verdict) list =
   let ret_sort = make_ret_sort m in
@@ -311,12 +271,11 @@ let solve_module ?dump_dir ?(cegqi = true) ?(fuel = 3) ?(trace = false)
         let query, naming = build_query m ret_sort vc in
         dump round query;
         incr calls;
-        match run_z3 ~timeout_ms query with
-        | R_verified -> (vc, Verified)
-        | R_unknown -> (vc, Unknown)
-        | R_error s -> (vc, Solver_error s)
-        | R_sat (ctx, model) ->
-          let cex = Cex.of_model m vc naming ctx model in
+        match run_solver solver ~timeout_ms ~to_cex:(Cex.of_model m vc naming) query with
+        | Answer.Unsat -> (vc, Verified)
+        | Answer.Unknown -> (vc, Unknown)
+        | Answer.Error s -> (vc, Solver_error s)
+        | Answer.Sat cex ->
           if not cegqi then (vc, Saturated cex)
           else if round >= fuel then (vc, Fuel_exhausted cex)
           else

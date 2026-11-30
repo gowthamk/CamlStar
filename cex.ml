@@ -2,12 +2,6 @@
 
 open Ast
 
-module M   = Z3.Model
-module FD  = Z3.FuncDecl
-module E   = Z3.Expr
-module Srt = Z3.Sort
-module Sym = Z3.Symbol
-
 type value =
   | Scalar  of string
   | SetOf   of value list
@@ -26,13 +20,6 @@ let unquote (s : string) : string =
   let n = String.length s in
   if n >= 2 && s.[0] = '|' && s.[n - 1] = '|' then String.sub s 1 (n - 2) else s
 
-(* a Z3 universe element name -> a per-sort tag: [UI_nat!val!1] -> [nat!1] *)
-let elem_tag (z3name : string) : string =
-  let s = if starts_with "UI_" z3name then String.sub z3name 3 (String.length z3name - 3) else z3name in
-  match String.split_on_char '!' s with
-  | [ name; "val"; idx ] -> name ^ "!" ^ idx
-  | _ -> s
-
 (* [(- 2)] -> [-2] for numeric literals; leave everything else as-is *)
 let clean_lit (s : string) : string =
   let n = String.length s in
@@ -45,9 +32,8 @@ let ends_rel s =
 
 (* ===== sort classification ===== *)
 
-let is_ui_sort  (s : Srt.sort) : bool = starts_with "UI_" (Srt.to_string s)
-let sort_label (s : Srt.sort) : string =        (* "UI_nat" -> "nat" *)
-  let s = Srt.to_string s in
+let is_ui_sort (s : string) : bool = starts_with "UI_" s
+let sort_label (s : string) : string =        (* "UI_nat" -> "nat" *)
   if starts_with "UI_" s then String.sub s 3 (String.length s - 3) else s
 
 let is_builtin_sort_name = function
@@ -62,7 +48,8 @@ let rec cartesian = function
 
 (* ===== reconstruction ===== *)
 
-let of_model (m : modul) (vc : Vc.t) (naming : Smtlib.naming) (ctx : Z3.context) (model : M.model) : t =
+let of_model (m : modul) (vc : Vc.t) (naming : Smtlib.naming) (model : Smodel.t) : t =
+  let open Smodel in
   (* SMT const name -> source name, for every 0-ary constructor of the module *)
   let nullary : (string, string) Hashtbl.t = Hashtbl.create 16 in
   List.iter
@@ -76,54 +63,41 @@ let of_model (m : modul) (vc : Vc.t) (naming : Smtlib.naming) (ctx : Z3.context)
        | _ -> ())
     m.mod_decls;
 
-  (* element display table, keyed by [Expr.to_string] (Z3 prints universe elements
-     as stable, unique names). 0-ary constructor elements win their source name; the
-     rest get a per-sort tag. *)
+  (* element display table, keyed by the element's identity. 0-ary constructor
+     elements win their source name; the rest get the backend's per-sort tag. *)
   let elem_tbl : (string, string) Hashtbl.t = Hashtbl.create 64 in
   List.iter
-    (fun decl ->
-       match Hashtbl.find_opt nullary (unquote (Sym.to_string (FD.get_name decl))) with
-       | Some src ->
-         (match M.get_const_interp model decl with
-          | Some e -> Hashtbl.replace elem_tbl (E.to_string e) src
-          | None -> ())
+    (fun (name, e) ->
+       match Hashtbl.find_opt nullary name with
+       | Some src -> Hashtbl.replace elem_tbl e.key src
        | None -> ())
-    (M.get_const_decls model);
+    model.consts;
   List.iter
     (fun srt ->
        if is_ui_sort srt then
          List.iter
-           (fun e ->
-              let k = E.to_string e in
-              if not (Hashtbl.mem elem_tbl k) then Hashtbl.replace elem_tbl k (elem_tag k))
-           (M.sort_universe model srt))
-    (M.get_sorts model);
+           (fun e -> if not (Hashtbl.mem elem_tbl e.key) then Hashtbl.replace elem_tbl e.key e.tag)
+           (model.universe srt))
+    model.sorts;
 
-  let render (e : E.expr) : value =
-    let sn = Srt.to_string (E.get_sort e) in
-    if is_builtin_sort_name sn then Scalar (clean_lit (E.to_string e))
-    else if sn = "Unit" then Scalar "()"
-    else
-      let k = E.to_string e in
-      Scalar (match Hashtbl.find_opt elem_tbl k with Some d -> d | None -> elem_tag k)
+  let render (e : elem) : value =
+    if is_builtin_sort_name e.sort then Scalar (clean_lit e.text)
+    else if e.sort = "Unit" then Scalar "()"
+    else Scalar (match Hashtbl.find_opt elem_tbl e.key with Some d -> d | None -> e.tag)
   in
 
   (* section 1: sort universes *)
   let universes =
     List.filter_map
       (fun srt ->
-         if is_ui_sort srt then Some (sort_label srt, SetOf (List.map render (M.sort_universe model srt)))
+         if is_ui_sort srt then Some (sort_label srt, SetOf (List.map render (model.universe srt)))
          else None)
-      (M.get_sorts model)
+      model.sorts
   in
 
   (* section 2: source program variables (vc.scope is pre-skolem: program vars only) *)
-  let const_val : (string, E.expr) Hashtbl.t = Hashtbl.create 32 in
-  List.iter
-    (fun decl -> match M.get_const_interp model decl with
-       | Some e -> Hashtbl.replace const_val (unquote (Sym.to_string (FD.get_name decl))) e
-       | None -> ())
-    (M.get_const_decls model);
+  let const_val : (string, elem) Hashtbl.t = Hashtbl.create 32 in
+  List.iter (fun (name, e) -> Hashtbl.replace const_val name e) model.consts;
   let display = Vc.display_names vc in        (* the names the hypotheses print *)
   let progvars =
     List.filter_map
@@ -136,22 +110,20 @@ let of_model (m : modul) (vc : Vc.t) (naming : Smtlib.naming) (ctx : Z3.context)
   in
 
   (* section 3: function maps (each f_rel under source name f).
-     Z3 may hand back a relation's interpretation as a formula rather than a finite
-     entry table, so rather than reading entries we enumerate the (finite) argument
-     space over the sort universes and [Model.eval] the relation at each point. This
-     is correct regardless of how Z3 chose to present the interpretation, and it
-     naturally handles the func_interp else-value. A relation is skipped unless every
-     column is a finite uninterpreted sort (so Int-domain or Unit-valued relations,
-     whose maps are not finite/informative, are omitted). *)
-  let univ_of (srt : Srt.sort) : E.expr list option =
-    if is_ui_sort srt then Some (M.sort_universe model srt) else None
+     A solver may hand back a relation's interpretation as a formula rather than a
+     finite entry table, so rather than reading entries we enumerate the (finite)
+     argument space over the sort universes and evaluate the relation at each point.
+     This is correct regardless of how the solver chose to present the interpretation.
+     A relation is skipped unless every column is a finite uninterpreted sort (so
+     Int-domain or Unit-valued relations, whose maps are not finite/informative, are
+     omitted). *)
+  let univ_of (srt : string) : elem list option =
+    if is_ui_sort srt then Some (model.universe srt) else None
   in
   let bool_fns = List.map Smtlib.sanitize (Axioms.bool_fn_names m) in
   let funcs =
     List.filter_map
-      (fun decl ->
-         let raw = Sym.to_string (FD.get_name decl) in
-         let doms = FD.get_domain decl in
+      (fun (raw, doms) ->
          let col_univs = List.map univ_of doms in
          if doms = [] || List.mem None col_univs then None   (* need finite (UI) columns *)
          else
@@ -164,8 +136,8 @@ let of_model (m : modul) (vc : Vc.t) (naming : Smtlib.naming) (ctx : Z3.context)
                 let entries =
                   List.filter_map
                     (fun tup ->
-                       match M.eval model (E.mk_app ctx decl tup) true with
-                       | Some e when E.to_string e = "true" ->
+                       match model.eval raw tup with
+                       | Some e when e.text = "true" ->
                          (match List.rev tup with
                           | result :: rev_key -> Some (List.rev_map render rev_key, render result)
                           | [] -> None)
@@ -174,20 +146,20 @@ let of_model (m : modul) (vc : Vc.t) (naming : Smtlib.naming) (ctx : Z3.context)
                 in
                 if entries = [] then None
                 else Some (String.sub raw 0 (String.length raw - 4), Entries entries))
-           else if List.mem (unquote raw) bool_fns then
+           else if List.mem raw bool_fns then
              (* bool predicate f(args): key is the argument tuple, value is the
                 evaluated boolean f(args) *)
              let entries =
                List.filter_map
                  (fun tup ->
-                    match M.eval model (E.mk_app ctx decl tup) true with
+                    match model.eval raw tup with
                     | Some e -> Some (List.map render tup, render e)
                     | None -> None)
                  (cartesian univs)
              in
-             if entries = [] then None else Some (unquote raw, Entries entries)
+             if entries = [] then None else Some (raw, Entries entries)
            else None)
-      (M.get_func_decls model)
+      model.funcs
   in
   universes @ progvars @ funcs
 

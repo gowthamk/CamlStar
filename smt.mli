@@ -1,10 +1,11 @@
-(* smt.mli — discharge verification conditions with z3 (in-process via the OCaml API).
+(* smt.mli — discharge verification conditions with Z3 or cvc5 (in-process via their
+   OCaml APIs).
 
    Each VC becomes a self-contained SMT-LIB2 query: declare the sorts/relations it
    needs, assert the global axioms (datatype + function encodings) and the negated
-   sequent [(/\ hyps) /\ ~goal]. The query text is handed to Z3 with
-   [parse_smtlib2_string] and discharged with a [Solver]. [unsat] ⇒ the VC is valid;
-   [sat] yields a [Z3.Model.model] counterexample. Requires Z3 4.13.3. *)
+   sequent [(/\ hyps) /\ ~goal]. The query text is handed to the chosen backend
+   ([Z3_backend], [Cvc5_backend]). [unsat] ⇒ the VC is valid; [sat] yields a model,
+   reconstructed into a [Cex.t] counterexample. *)
 
 type verdict =
   | Verified
@@ -15,6 +16,12 @@ type verdict =
 
 val string_of_verdict : verdict -> string
 
+(* the SMT solver that discharges each query (--solver) *)
+type solver = Z3 | Cvc5
+
+val string_of_solver : solver -> string
+val solver_of_string : string -> solver option
+
 (* Solve every VC of [m], running the CEGQI loop (see [Cegqi]): on [sat], materialise the
    witnesses the stuck applications are missing and solve again.
 
@@ -23,15 +30,15 @@ val string_of_verdict : verdict -> string
    - [fuel] (default 3): maximum rounds, equivalently maximum unrolling depth. Reaching it
      gives [Fuel_exhausted], which — unlike [Saturated] — is not evidence that a lemma is
      needed.
+   - [solver] (default [Z3]): the backend each query is sent to.
    - [trace]: print each round's added instantiations.
    - [timeout_ms] (default 10000): per-query solver timeout. Needed because EPR only bounds
      queries over uninterpreted sorts: an equation with no constructor pattern on its
      argument triggers on every term of its sort, so adding instantiations can make one
      query blow up. Such a query reports [Unknown] instead of hanging.
 
-   Each query races two Z3 configurations with the [par-or] tactic — MBQI only (fast
-   countermodels) and Z3's default E-matching + MBQI (most [unsat] proofs) — and takes the
-   first answer.
+   Each backend races two configurations of its solver — one tuned to find countermodels,
+   one to prove [unsat] — and takes the first answer (see each backend).
 
    The returned [Vc.t] is the *final* one, so its [instantiations] include everything CEGQI
    added. With [dump_dir], each round's query is written to <dir>/<reason>_<i>.smt2, with a
@@ -41,7 +48,7 @@ val string_of_verdict : verdict -> string
    counting from 0 — the index of [r] in the returned list — so a caller can report
    progress on a file whose VCs take minutes in total. *)
 val solve_module :
-  ?dump_dir:string -> ?cegqi:bool -> ?fuel:int -> ?trace:bool -> ?timeout_ms:int ->
+  ?dump_dir:string -> ?solver:solver -> ?cegqi:bool -> ?fuel:int -> ?trace:bool -> ?timeout_ms:int ->
   ?on_result:(int -> Vc.t * verdict -> unit) ->
   Ast.modul -> Vc.t list -> (Vc.t * verdict) list
 
