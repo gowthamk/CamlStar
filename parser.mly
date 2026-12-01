@@ -675,6 +675,9 @@ term:
           bind_scrut (e sc) (fun e ->
               let pat, sc' = record_pattern fs sc in
               Tm_match (e, [ { br_pat = pat; br_when = None; br_body = body sc' } ])) }
+  /* `let () = e in body` is `e; body`: F*'s other way to write a lemma call */
+  | LET LPAREN RPAREN EQUALS e=seqTerm IN body=seqTerm
+      { fun sc -> mk_seq (e sc) (body sc) }
   | LET r=recflag lbs=separated_nonempty_list(AND, letbinding) IN body=seqTerm
       { fun sc -> let (lbs', bsc) = build_lets r lbs sc in Tm_let (lbs', body bsc) }
   | IF c=term THEN a=term ELSE b=term
