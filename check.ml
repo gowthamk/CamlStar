@@ -250,8 +250,10 @@ and synth (env : env) (e : term) : typ * Vc.t list =
 and synth_app (env : env) (head : term) (args : term list) (whole : term) : typ * Vc.t list =
   match head with
   | Tm_fvar l when lid_eq l assert_lid ->
+    (* assert φ: a VC for φ, and — like assume and like F*'s assert — the result
+       {_:unit | φ} carries φ to what follows, so a checked fact can be used later *)
     (match args with
-     | [ phi ] -> (t_unit, mk_vc env phi)
+     | [ phi ] -> (T_refine { rv = fresh_var "_"; rbase = B_unit; rphi = phi }, mk_vc env phi)
      | _ -> raise (Check_error "assert expects a single argument"))
   | Tm_fvar l when lid_eq l assume_lid ->
     (* assume φ: no VC, but the result {_:unit | φ} carries φ to what follows — as a

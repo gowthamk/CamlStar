@@ -59,11 +59,11 @@ let print_context (ctors : string list) (vc : Vc.t) : unit =
            Printf.printf "    %s\n      ≡ %s\n%!" (Ast.string_of_term w) (Ast.string_of_term h)
          | None -> Printf.printf "    %s\n%!" (Ast.string_of_term h))
        hs);
-  (* the goal, when solving peeled or unfolded it into something other than the ensures *)
+  (* the goal — always, so an assert's VC says which assertion it is; with its written
+     form when solving peeled or unfolded it into something else *)
+  Printf.printf "  • Goal: %s\n%!" (Ast.string_of_term vc.Vc.goal);
   match vc.Vc.goal_as_written with
-  | Some w ->
-    Printf.printf "  • Goal: %s\n      (from %s)\n%!" (Ast.string_of_term vc.Vc.goal)
-      (Ast.string_of_term w)
+  | Some w -> Printf.printf "      (from %s)\n%!" (Ast.string_of_term w)
   | None -> ()
 
 let print_ledger (vc : Vc.t) : unit =
