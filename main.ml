@@ -184,8 +184,16 @@ let () =
        Printf.eprintf "%s:%d:%d: parse error: %s\n"
          r.Ast.file (fst r.Ast.rstart) (snd r.Ast.rstart) msg;
        exit 1
+     | Infer.Type_error_in (r, names, msg) ->
+       Printf.eprintf "%s: type error%s: %s\n" (Ast.string_of_range r)
+         (if names = "" then "" else " in " ^ names) msg;
+       exit 1
      | Infer.Type_error msg ->
        Printf.eprintf "type error: %s\n" msg;
+       exit 1
+     | Check.Check_error_in (r, names, msg) ->
+       Printf.eprintf "%s: check error%s: %s\n" (Ast.string_of_range r)
+         (if names = "" then "" else " in " ^ names) msg;
        exit 1
      | Check.Check_error msg ->
        Printf.eprintf "check error: %s\n" msg;

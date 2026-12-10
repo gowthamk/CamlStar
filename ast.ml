@@ -365,3 +365,12 @@ let rec string_of_sigelt (se : sigelt) : string =
     let codes_s = String.concat "; " (List.map string_of_int codes) in
     let body = String.concat "\n" (List.map string_of_sigelt ses) in
     Printf.sprintf "%s[@@expect_failure [%s]]\n%s" quals codes_s body
+
+(* The names a declaration introduces, for error messages: "f" for a let, "f, g" for a
+   mutual group, the name of a val, an assume or a type; "" for anything else. *)
+let sigelt_names (se : sigelt) : string =
+  match se.sig_el with
+  | Sig_let lbs -> String.concat ", " (List.map (fun lb -> lb.lb_name.vname) lbs.lbs)
+  | Sig_val (l, _) | Sig_assume (l, _) -> l.bname
+  | Sig_inductive ind -> ind.ind_name.bname
+  | Sig_pragma _ | Sig_fail _ -> ""
