@@ -11,6 +11,10 @@ open Ast
 
 exception Check_error of string
 
+(* A Check_error located at the top-level declaration it was raised in: that
+   declaration's source range, the names it introduces, and the message. *)
+exception Check_error_in of range * string * string
+
 (* ===== small helpers ===== *)
 
 let is_true (t : term) : bool = 
@@ -501,7 +505,7 @@ let check_module (m : modul) : Vc.t list =
   List.concat_map
     (fun se ->
       cur_range := se.sig_rng;
-      match se.sig_el with
+      try (match se.sig_el with
       | Sig_let lbs ->
         (* Check each definition against its *declared* type: the refined [val] spec
            in [genv] when one exists, else the inferred (shape-only) [lb_scheme]. The
@@ -530,4 +534,5 @@ let check_module (m : modul) : Vc.t list =
           named
       | Sig_pragma (P_check t) -> cur_reason := "#check"; snd (synth [] t)
       | _ -> [])
+      with Check_error msg -> raise (Check_error_in (se.sig_rng, sigelt_names se, msg)))
     m.mod_decls

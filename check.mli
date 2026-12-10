@@ -8,4 +8,9 @@
 
 exception Check_error of string
 
+(* A Check_error located at the top-level declaration it was raised in: that
+   declaration's source range, the names it introduces, and the message. Errors raised
+   while checking a declaration come out of [check_module] in this form. *)
+exception Check_error_in of Ast.range * string * string
+
 val check_module : Ast.modul -> Vc.t list

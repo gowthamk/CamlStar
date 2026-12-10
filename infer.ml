@@ -5,6 +5,10 @@ open Shape   (* erase / reflect / erase_scheme / reflect_scheme / the ischeme ty
 
 exception Type_error of string
 
+(* A Type_error located at the top-level declaration it was raised in: that
+   declaration's source range, the names it introduces, and the message. *)
+exception Type_error_in of Ast.range * string * string
+
 (* ===== instantiation / generalization ===== *)
 
 let instantiate (sch : ischeme) : ityp =
@@ -302,5 +306,10 @@ let infer_module (m : Ast.modul) : Ast.modul =
   Hashtbl.reset let_scheme;
   Hashtbl.reset genv;
   setup_prelude ();
-  List.iter process_sigelt m.Ast.mod_decls;
+  List.iter
+    (fun se ->
+      try process_sigelt se
+      with Type_error msg ->
+        raise (Type_error_in (se.Ast.sig_rng, Ast.sigelt_names se, msg)))
+    m.Ast.mod_decls;
   { m with Ast.mod_decls = List.map fill_sigelt m.Ast.mod_decls }

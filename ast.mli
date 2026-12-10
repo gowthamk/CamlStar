@@ -150,3 +150,6 @@ val with_var_display : (var -> string) -> (unit -> 'a) -> 'a
    (two keys are equal only if the terms are, up to nothing but printing) *)
 val term_key : term -> string
 val string_of_sigelt : sigelt -> string
+
+(* The names a declaration introduces ("f", or "f, g" for a mutual group); "" if none. *)
+val sigelt_names : sigelt -> string

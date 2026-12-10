@@ -12,6 +12,10 @@ let () =
     exit 1
   | m ->
     match Infer.infer_module m with
+    | exception Infer.Type_error_in (r, names, msg) ->
+      Printf.eprintf "%s: type error%s: %s\n" (Ast.string_of_range r)
+        (if names = "" then "" else " in " ^ names) msg;
+      exit 1
     | exception Infer.Type_error msg ->
       Printf.eprintf "type error: %s\n" msg; exit 1
     | exception Unify.Unify_error (a, b) ->
