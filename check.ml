@@ -445,6 +445,16 @@ let axiom_of_lemma (sch : tscheme) : term option =
   in
   if sch.ts_vars <> [] then None else close sch.ts_typ
 
+(* Does this type make a claim, i.e. is it a lemma with a conclusion? Its final result
+   is then a squash `{_:unit | q}` with q other than `true`. A function with an ordinary
+   result type (`assume val f : nat -> nat`) claims nothing, and neither does a lemma
+   with a `requires` only. *)
+let rec claims_a_lemma (t : typ) : bool =
+  match t with
+  | T_arrow { acod; _ } -> claims_a_lemma acod
+  | T_refine { rbase = B_unit; rphi; _ } -> not (is_true rphi)
+  | T_refine _ -> false
+
 (* ===== module entry point ===== *)
 
 let check_module (m : modul) : Vc.t list =
@@ -460,6 +470,10 @@ let check_module (m : modul) : Vc.t list =
         List.iter (fun dc -> Hashtbl.replace genv dc.dc_name.bname dc.dc_typ) ind.ind_ctors
       | Sig_val (l, sch) ->
         Hashtbl.replace genv l.bname sch;
+        (* `assume val L : … -> Lemma(…)` is used unchecked wherever it is called; the
+           warning makes it visible in the run's output. *)
+        if List.mem Q_assumption se.sig_quals && claims_a_lemma sch.ts_typ then
+          Printf.eprintf "warning: assume val %s (lemma taken without proof)\n%!" l.bname;
         if List.mem Q_axiom se.sig_quals then
           (match axiom_of_lemma sch with
            | Some phi when not (is_true phi) -> module_axioms := !module_axioms @ [ phi ]
