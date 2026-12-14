@@ -181,8 +181,8 @@ let () =
          Printf.printf "%d VCs generated, 0 type errors\n%!" (List.length vcs)
      with
      | Parse.Parse_error (msg, r) ->
-       Printf.eprintf "%s:%d:%d: parse error: %s\n"
-         r.Ast.file (fst r.Ast.rstart) (snd r.Ast.rstart) msg;
+       Printf.eprintf "%s:%d:%d: parse error: %s\n%s"
+         r.Ast.file (fst r.Ast.rstart) (snd r.Ast.rstart) msg (Parse.show_source r);
        exit 1
      | Infer.Type_error msg ->
        Printf.eprintf "type error: %s\n" msg;

@@ -14,5 +14,5 @@ let () =
       m.Ast.mod_decls
   | exception Parse.Parse_error (msg, r) ->
     let sl, sc = r.Ast.rstart in
-    Printf.eprintf "%s:%d:%d: parse error: %s\n" r.Ast.file sl sc msg;
+    Printf.eprintf "%s:%d:%d: parse error: %s\n%s" r.Ast.file sl sc msg (Parse.show_source r);
     exit 1
