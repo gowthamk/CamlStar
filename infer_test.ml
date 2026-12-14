@@ -8,7 +8,7 @@ let () =
   match Parse.parse_file fn with
   | exception Parse.Parse_error (msg, r) ->
     let l, c = r.Ast.rstart in
-    Printf.eprintf "%s:%d:%d: parse error: %s\n" r.Ast.file l c msg;
+    Printf.eprintf "%s:%d:%d: parse error: %s\n%s" r.Ast.file l c msg (Parse.show_source r);
     exit 1
   | m ->
     match Infer.infer_module m with
